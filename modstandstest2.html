@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="da"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Modstandstest, trin 2</title>
+<style>
+:root{--ink:#f7f4ec;--dim:#b9c4c6;--bg:#0b2732;--card:#143844;--red:#d9432d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:500 18px/1.45 "Avenir Next",system-ui,-apple-system,"Segoe UI",sans-serif;padding:max(24px,env(safe-area-inset-top)) 20px 40px}
+main{max-width:720px;margin:auto}h1{font-size:32px;line-height:1.1;margin:0 0 12px}p{margin:0 0 16px}
+button{font:inherit;font-weight:650;color:var(--ink);background:var(--card);border:0;border-radius:14px;min-height:58px;padding:0 20px;cursor:pointer}button.go{background:var(--red)}button:disabled{opacity:.35}button:focus-visible{outline:3px solid #8fd6ff;outline-offset:2px}
+.col{display:grid;gap:12px;margin:18px 0}.row{display:flex;gap:12px;flex-wrap:wrap}
+#st{margin:18px 0;padding:14px 18px;border-radius:14px;background:var(--card)}#st.ok{background:#1d5c43}#st.bad{background:#6b2a20}
+.lv{display:flex;align-items:baseline;gap:14px}.lv b{font-size:84px;line-height:1;font-variant-numeric:tabular-nums}
+label{display:flex;gap:14px;align-items:center;background:var(--card);border-radius:14px;padding:14px 18px;margin:16px 0}input{width:28px;height:28px;flex:none}
+pre{white-space:pre-wrap;word-break:break-all;background:#071c25;border-radius:14px;padding:14px;font:13px/1.5 ui-monospace,Menlo,monospace;max-height:260px;overflow:auto;-webkit-user-select:text;user-select:text}
+</style></head><body><main>
+<h1>Modstandstest, trin 2</h1>
+<p>Denne side kan sende en kommando til cyklen. Det sker kun, når du trykker på en af testknapperne, og højst ét trin ad gangen.</p>
+<div class="row"><button class="go" id="a">Forbind cykel</button><button id="c">Kopiér log</button></div>
+<div id="st" role="status">Tryk Quick Start på cyklen, og forbind så.</div>
+<div class="lv"><b id="lv">–</b><span>modstand nu</span></div>
+<label><input type="checkbox" id="safe"><span>Jeg står ved siden af cyklen, og ingen sidder på den</span></label>
+<div class="col"><button data-t="0" disabled>Test 1: ét trin op</button><button data-t="1" disabled>Test 2: ét trin op, kort udgave</button><button data-t="2" disabled>Test 3: ét trin op, lang udgave</button></div>
+<div id="more" hidden><p>Kommandoen virker. Prøv den nogle gange:</p><div class="row"><button id="dn">Ét trin ned</button><button id="up">Ét trin op</button><button id="hill">Lille bakke: 4 trin op og ned</button></div></div>
+<pre id="log"></pre>
+</main><script>
+const $=i=>document.getElementById(i),N=[],t0=Date.now(),SV='f755c9cf-e1fc-4ecd-8d90-f2d7ebf56b81',X=(a,b)=>a+'-9803-11e3-'+b+'-0002a5d5c51b';
+const WR=X('1717b3c0','90e1'),C={data:X('6be8f580','ab03'),mot:X('a46a4a80','8f3c'),ack:X('35ddd0a0','9a8b'),ev:X('5c7d82a0','8a6c')};
+let dev=null,wr=null,level=null,user=1,program=null,op=null,seq=1,busy=false,last=0,win=null,ack=null,fails=0;
+const err=e=>e==null?'ukendt fejl':typeof e==='object'?[e.name,e.message].filter(Boolean).join(': ')||'ukendt fejl':String(e),hx=a=>[...a].map(x=>x.toString(16).padStart(2,'0')).join(' ');
+const add=s=>{N.push(((Date.now()-t0)/1000).toFixed(1)+'  '+s);$('log').textContent=N.slice(-60).join('\n');$('log').scrollTop=1e6},st=(s,c)=>{$('st').textContent=s;$('st').className=c||'';add('# '+s)},wait=ms=>new Promise(r=>setTimeout(r,ms));
+const sync=()=>{const ready=wr&&op===0x1f&&level!==null&&$('safe').checked&&!busy&&Date.now()-last<3000;document.querySelectorAll('[data-t]').forEach(b=>b.disabled=!ready||win!==null);['dn','up','hill'].forEach(i=>$(i).disabled=!ready)};
+setInterval(sync,300);$('safe').onchange=sync;
+// message: length, number, checksum, 0, command, fields. All bytes add up to a multiple of 256.
+const frame=body=>{seq=seq%250+1;const f=[0,seq,0,0,...body];f[0]=f.length;f[2]=(256-f.reduce((a,b)=>a+b,0)%256)%256;return new Uint8Array(f)};
+// 0x19 = set, 0x28 = user, 0x5c = resistance
+const FORM=[l=>[0x19,0x28,user,0x5c,l],l=>[0x19,0x5c,l],l=>[0x19,0x28,user,0x5c,l,0]];
+async function send(form,l){const f=frame(FORM[form](l));ack=null;add('SENDER form '+(form+1)+' trin '+l+': '+hx(f));await(wr.writeValueWithResponse?wr.writeValueWithResponse(f):wr.writeValue(f))}
+async function setTo(form,l){l=Math.max(1,Math.min(16,l));const was=level;try{await send(form,l)}catch(e){add('skrivefejl: '+err(e))}for(let i=0;i<40&&level!==l;i++)await wait(100);add('svar '+(ack||'intet')+', modstand '+was+' -> '+level);return level===l}
+const strange=u0=>!wr||user!==u0.u||program!==u0.p||op!==0x1f;
+async function guard(fn){if(busy)return;busy=true;sync();try{await fn()}catch(e){st('Fejl: '+err(e),'bad')}busy=false;sync()}
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>guard(async()=>{const k=+b.dataset.t,s={u:user,p:program},from=level;if(from>=16){st('Skru cyklen ned under 16 først.','bad');return}st('Sender test '+(k+1)+'. Hold øje med cyklen…');
+  const ok=await setTo(k,from+1);if(strange(s)){st('Cyklen reagerede uventet. Stop her, og send loggen til Claude.','bad');wr=null;return}
+  if(ok){win=k;st('Modstanden skiftede fra '+from+' til '+level+'. Det virker!','ok');$('more').hidden=false}else if(level!==from)st('Modstanden ændrede sig til '+level+', men ikke som ventet. Send loggen til Claude.','bad');
+  else{fails++;st('Test '+(k+1)+' ændrede ikke noget'+(ack?' (svar '+ack+')':'')+'. '+(fails<3?'Prøv den næste.':'Tryk Kopiér log, og send den til Claude.'))}}));
+$('up').onclick=()=>guard(async()=>{const ok=await setTo(win,level+1);st(ok?'Modstand '+level:'Den skiftede ikke denne gang.',ok?'ok':'bad')});
+$('dn').onclick=()=>guard(async()=>{const ok=await setTo(win,level-1);st(ok?'Modstand '+level:'Den skiftede ikke denne gang.',ok?'ok':'bad')});
+$('hill').onclick=()=>guard(async()=>{const b=Math.min(level,10);let ok=true;for(const d of[1,2,3,4,3,2,1,0]){if(!wr||!$('safe').checked){ok=false;break}st('Bakke: trin '+(b+d));ok=await setTo(win,b+d)&&ok;await wait(700)}st(ok?'Bakken lykkedes. Send loggen til Claude.':'Ikke alle trin lykkedes. Send loggen til Claude.',ok?'ok':'bad')});
+let n=0;function data(k,v){const a=[...Array(v.byteLength)].map((_,i)=>v.getUint8(i));
+  if(k==='data'){last=Date.now();const o=a[5],l=a.length===20?a[18]:null;if(o!==op)add('tilstand '+(o===0x1f?'træning i gang':'pause/slut'));op=o;if(a.length===20){if(l!==level)add('modstand '+level+' -> '+l);level=l;$('lv').textContent=l;user=a[7];if(program!==null&&program!==a[9])add('program '+program+' -> '+a[9]);program=a[9]}if(n++<3||busy&&n%5===0)add('data '+hx(a))}
+  if(k==='ack'){ack=hx(a);add('SVAR '+ack)}if(k==='ev'&&a.length!==17)add('hændelse '+hx(a))}
+$('a').onclick=async()=>{if(!navigator.bluetooth){st('Åbn siden i Bluefy.','bad');return}
+  try{st('Søger…');dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'NAUTILUS'},{namePrefix:'Nautilus'}],optionalServices:[SV]});dev.addEventListener('gattserverdisconnected',()=>{wr=null;st('Forbindelsen blev afbrudt.','bad')});
+    const s=await(await dev.gatt.connect()).getPrimaryService(SV);for(const k in C)try{const c=await s.getCharacteristic(C[k]);c.addEventListener('characteristicvaluechanged',e=>data(k,e.target.value));await c.startNotifications()}catch(e){add(k+': '+err(e))}
+    const w=await s.getCharacteristic(WR);await(w.writeValueWithResponse?w.writeValueWithResponse(new Uint8Array([7,1,0xd3,0,0x1f,5,1])):w.writeValue(new Uint8Array([7,1,0xd3,0,0x1f,5,1])));wr=w;st('Forbundet. Vent, til modstanden vises, sæt fluebenet, og tryk på Test 1.','ok')}
+  catch(e){wr=null;st('Kunne ikke forbinde: '+err(e),'bad')}};
+$('c').onclick=async()=>{const t=N.join('\n');let ok=false;try{await navigator.clipboard.writeText(t);ok=true}catch(e){$('log').textContent=t;const r=document.createRange();r.selectNodeContents($('log'));getSelection().removeAllRanges();getSelection().addRange(r);ok=document.execCommand('copy')}$('c').textContent=ok?'Kopieret':'Markér loggen selv'};
+add('modstandstest 2, '+navigator.userAgent);
+</script></body></html>
