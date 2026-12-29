@@ -18,7 +18,9 @@ pre{white-space:pre-wrap;word-break:break-all;background:#071c25;border-radius:1
 </main><script>
 const $=i=>document.getElementById(i),N=[],t0=Date.now();let device=null,packets=0,count={};
 const NAUT=['b1f93401-d4bd-4839-b7d7-b7434e9656cc','f755c9cf-e1fc-4ecd-8d90-f2d7ebf56b81','44f8d44f-7e03-4baf-9cc1-bd5a9c7a076b','3a1a1d3f-3d83-4c43-aa7b-81664ed75ec8','ac8f2400-9804-11e3-b25b-0002a5d5c51b','b6492080-7f04-11e4-a8b1-0002a5d5c51b','219fbae0-9df6-11e5-a87d-0002a5d5c51b','7df7a3f7-f013-492f-a58e-68a8f078ab96'];
-const STD=[0x1826,0x1816,0x1818,0x180d,0x180a,0x180f],WRITE='1717b3c0-9803-11e3-90e1-0002a5d5c51b';
+const L=x=>'0000'+x+'-0000-1000-8000-00805f9b34fb',STD=['1826','1816','1818','180d','180a','180f'].map(L),WRITE='1717b3c0-9803-11e3-90e1-0002a5d5c51b';
+const CH=[WRITE,'a46a4a80-9803-11e3-8f3c-0002a5d5c51b','6be8f580-9803-11e3-ab03-0002a5d5c51b',L('2ad2'),L('2a5b'),L('2a63'),L('2a37')];
+const err=e=>{if(e==null)return 'ukendt fejl';if(typeof e==='string')return e;let j='';try{j=JSON.stringify(e)}catch(_){}return [e.name,e.message].filter(Boolean).join(': ')||(j&&j!=='{}'?j:String(e))};
 const add=s=>{N.push(((Date.now()-t0)/1000).toFixed(1)+'  '+s);if(N.length>700)N.splice(150,50);$('log').textContent=N.slice(-60).join('\n');$('log').scrollTop=1e6};
 const st=(s,c)=>{$('st').textContent=s;$('st').className=c||'';add('# '+s)};
 const show=(i,v)=>$(i).textContent=v;
@@ -35,25 +37,33 @@ function data(id,d){
 }
 async function open(){
   const g=await device.gatt.connect();let S=[];
-  try{S=await g.getPrimaryServices()}catch(e){add('getPrimaryServices: '+e.message)}
+  try{S=await g.getPrimaryServices()}catch(e){add('getPrimaryServices: '+err(e))}
   if(!S.length)for(const u of [...NAUT,...STD])try{S.push(await g.getPrimaryService(u))}catch(e){}
   if(!S.length){st('Forbundet, men cyklen viser ingen kendte tjenester. Send loggen til Claude.','bad');return}
   let notif=0,wr=null;
-  for(const s of S){add('tjeneste '+s.uuid);let C=[];try{C=await s.getCharacteristics()}catch(e){add('  '+e.message);continue}
+  for(const s of S){add('tjeneste '+s.uuid);let C=[];try{C=await s.getCharacteristics()}catch(e){add('  getCharacteristics: '+err(e))}
+    if(!C||!C.length){C=[];for(const u of CH)try{C.push(await s.getCharacteristic(u))}catch(e){}}
     for(const c of C){const p=c.properties||{};add('  '+c.uuid+' '+['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]).join(','));
-      if(c.uuid===WRITE)wr=c;
-      if(p.notify||p.indicate)try{c.addEventListener('characteristicvaluechanged',e=>data(c.uuid,e.target.value));await c.startNotifications();notif++}catch(e){add('  kan ikke lytte: '+e.message)}}}
-  if(wr)try{const v=new Uint8Array([7,1,0xd3,0,0x1f,5,1]);if(wr.writeValueWithResponse)await wr.writeValueWithResponse(v);else await wr.writeValue(v);add('startbesked sendt')}catch(e){add('startbesked: '+e.message)}
+      const id=String(c.uuid).toLowerCase();if(id===WRITE){wr=c;continue}
+      if(p.notify||p.indicate||!c.properties||CH.includes(id))try{c.addEventListener('characteristicvaluechanged',e=>data(id,e.target.value));await c.startNotifications();notif++}catch(e){add('  kan ikke lytte: '+err(e))}}}
+  if(wr)try{const v=new Uint8Array([7,1,0xd3,0,0x1f,5,1]);if(wr.writeValueWithResponse)await wr.writeValueWithResponse(v);else await wr.writeValue(v);add('startbesked sendt')}catch(e){add('startbesked: '+err(e))}
   if(!packets||packets<5)st('Forbundet til '+(device.name||'enhed')+'. Lytter på '+notif+' kanaler. Træd i pedalerne.');
   setTimeout(()=>{if(packets<5)st('Forbundet, men der kommer ikke data endnu. Tryk Quick Start, og træd rundt. Send ellers loggen til Claude.','bad')},20000);
 }
 async function go(all){
   if(!navigator.bluetooth){st('Denne browser kan ikke bruge Bluetooth. Åbn siden i Bluefy.','bad');return}
-  const opt=[...NAUT,...STD];packets=0;count={};
-  try{st('Søger…');device=await navigator.bluetooth.requestDevice(all?{acceptAllDevices:true,optionalServices:opt}:{filters:['NAUTILUS','Nautilus','nautilus','U62','R62','B62','SCHWINN','Schwinn'].map(namePrefix=>({namePrefix})),optionalServices:opt});
-    add('enhed: '+device.name);device.addEventListener('gattserverdisconnected',()=>st('Forbindelsen blev afbrudt.','bad'));st('Forbinder til '+(device.name||'enhed')+'…');await open()}
-  catch(e){st(e.name==='NotFoundError'||/cancel/i.test(e.message)?'Ingen enhed valgt. Dukkede cyklen ikke op, så prøv Vis alle enheder.':'Kunne ikke forbinde: '+e.message,'bad')}
+  packets=0;count={};const near=NAUT.slice(0,3),P=['Nautilus','NAUTILUS'].map(namePrefix=>({namePrefix}));
+  // simplest forms last: some iOS browsers refuse the richer ones at once
+  const tries=all?[{acceptAllDevices:true,optionalServices:[...NAUT,...STD]},{acceptAllDevices:true,optionalServices:near},{acceptAllDevices:true}]
+    :[{filters:P,optionalServices:[...NAUT,...STD]},{filters:[P[0]],optionalServices:[...NAUT,...STD]},{filters:[P[0]],optionalServices:near},{filters:[{services:[NAUT[0]]}],optionalServices:near}];
+  device=null;let last;st('Søger…');
+  for(let i=0;i<tries.length;i++){const t=Date.now();try{device=await navigator.bluetooth.requestDevice(tries[i]);add('søgning '+(i+1)+' lykkedes');break}
+    catch(e){last=e;const ms=Date.now()-t;add('søgning '+(i+1)+' efter '+ms+' ms: '+err(e));if(ms>1200)break}}
+  if(!device){st(/cancel|notfound|chooser/i.test(err(last))?'Ingen enhed valgt. Dukkede cyklen ikke op, så prøv Vis alle enheder.':'Søgningen virkede ikke ('+err(last)+'). Prøv den anden knap, eller send loggen.','bad');return}
+  try{add('enhed: '+device.name);device.addEventListener('gattserverdisconnected',()=>st('Forbindelsen blev afbrudt.','bad'));st('Forbinder til '+(device.name||'enhed')+'…');await open()}
+  catch(e){st('Kunne ikke forbinde: '+err(e),'bad')}
 }
+add('version 2, '+navigator.userAgent);
 $('a').onclick=()=>go(false);$('b').onclick=()=>go(true);
 $('c').onclick=async()=>{const t=N.join('\n');let ok=false;try{await navigator.clipboard.writeText(t);ok=true}catch(e){$('log').textContent=t;const r=document.createRange();r.selectNodeContents($('log'));getSelection().removeAllRanges();getSelection().addRange(r);ok=document.execCommand('copy')}$('c').textContent=ok?'Kopieret':'Markér loggen selv'};
 </script></body></html>
